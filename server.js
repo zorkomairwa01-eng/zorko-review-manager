@@ -51,6 +51,7 @@ function rateLimited(ip) {
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || "";
+  const pathname = new URL(req.url, "http://localhost").pathname;
   if (!allowedOrigin(origin)) return send(res, 403, { error: "Origin not allowed" }, ALLOWED_ORIGIN);
 
   if (req.method === "OPTIONS") {
@@ -64,11 +65,11 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.method === "GET" && req.url === "/health") {
+  if (req.method === "GET" && pathname === "/health") {
     return send(res, 200, { ok: true, service: "ZORKO Review AI", apiKeyConfigured: Boolean(GEMINI_API_KEY) }, origin || ALLOWED_ORIGIN);
   }
 
-  if (req.method !== "POST" || req.url !== "/api/reply") {
+  if (req.method !== "POST" || pathname !== "/api/reply") {
     return send(res, 404, { error: "Not found" }, origin || ALLOWED_ORIGIN);
   }
 
