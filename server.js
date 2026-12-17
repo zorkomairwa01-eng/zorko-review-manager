@@ -65,8 +65,14 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.method === "GET" && pathname === "/health") {
-    return send(res, 200, { ok: true, service: "ZORKO Review AI", apiKeyConfigured: Boolean(GEMINI_API_KEY) }, origin || ALLOWED_ORIGIN);
+  if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
+    return send(res, 200, {
+      ok: true,
+      service: "ZORKO Review AI",
+      apiKeyConfigured: Boolean(GEMINI_API_KEY),
+      health: "/health",
+      replyEndpoint: "/api/reply"
+    }, origin || ALLOWED_ORIGIN);
   }
 
   if (req.method !== "POST" || pathname !== "/api/reply") {
