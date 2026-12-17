@@ -1,0 +1,12 @@
+{
+  "name": "zorko-review-ai-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure server-side Gemini reply generation for ZORKO Review Manager",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
