@@ -1,0 +1,129 @@
+const http = require("node:http");
+
+const PORT = process.env.PORT || 10000;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const WINDOW_MS = 60_000;
+const MAX_REQUESTS = 8;
+const hits = new Map();
+
+function send(res, status, data, origin) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": origin || ALLOWED_ORIGIN,
+    "Vary": "Origin"
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", chunk => {
+      raw += chunk;
+      if (raw.length > 12_000) {
+        reject(new Error("Request too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => {
+      try { resolve(JSON.parse(raw || "{}")); }
+      catch { reject(new Error("Invalid JSON")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+function allowedOrigin(origin) {
+  return !origin || origin === ALLOWED_ORIGIN || origin === "http://localhost:5500";
+}
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const recent = (hits.get(ip) || []).filter(t => now - t < WINDOW_MS);
+  if (recent.length >= MAX_REQUESTS) return true;
+  recent.push(now);
+  hits.set(ip, recent);
+  return false;
+}
+
+const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin || "";
+  if (!allowedOrigin(origin)) return send(res, 403, { error: "Origin not allowed" }, ALLOWED_ORIGIN);
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "Access-Control-Allow-Origin": origin || ALLOWED_ORIGIN,
+      "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Max-Age": "86400",
+      "Vary": "Origin"
+    });
+    return res.end();
+  }
+
+  if (req.method === "GET" && req.url === "/health") {
+    return send(res, 200, { ok: true, service: "ZORKO Review AI", apiKeyConfigured: Boolean(GEMINI_API_KEY) }, origin || ALLOWED_ORIGIN);
+  }
+
+  if (req.method !== "POST" || req.url !== "/api/reply") {
+    return send(res, 404, { error: "Not found" }, origin || ALLOWED_ORIGIN);
+  }
+
+  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+  if (rateLimited(ip)) return send(res, 429, { error: "Too many requests. Please wait one minute and try again." }, origin || ALLOWED_ORIGIN);
+  if (!GEMINI_API_KEY) return send(res, 503, { error: "AI service is not configured yet. Add GEMINI_API_KEY in Render Environment." }, origin || ALLOWED_ORIGIN);
+
+  try {
+    const body = await readBody(req);
+    const review = String(body.review || "").trim();
+    const rating = Number(body.rating);
+    const language = ["hi", "en", "auto"].includes(body.language) ? body.language : "auto";
+    if (!review) return send(res, 400, { error: "Please provide the customer review." }, origin || ALLOWED_ORIGIN);
+    if (review.length > 2_000) return send(res, 400, { error: "Review is too long. Maximum 2,000 characters." }, origin || ALLOWED_ORIGIN);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return send(res, 400, { error: "Rating must be from 1 to 5." }, origin || ALLOWED_ORIGIN);
+
+    const prompt = `You write customer review replies for ZORKO — Brands Of Food Lovers, a 100% pure vegetarian cafe in Mairwa, India.
+Write ONE natural, concise, warm, professional reply to the review below.
+Rules:
+- Reply in the review's language when language is auto; otherwise use ${language === "hi" ? "Hindi" : "English"}.
+- Thank the customer appropriately and address only details actually present in the review.
+- Do not invent events, dishes ordered, staff actions, refunds, compensation, contact details, or promises.
+- For complaints, acknowledge the issue and apologise sincerely without arguing or admitting unverified liability.
+- For serious safety, hygiene, illness, discrimination, threats, legal, refund or payment complaints, start the reply with a brief apology and say the owner will review it; do not claim it has already been resolved.
+- Do not mention that you are an AI. Return only the reply text.
+Star rating: ${rating}/5
+Customer review:
+${review}`;
+
+    const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY
+      },
+      body: JSON.stringify({ model: MODEL, input: prompt })
+    });
+
+    const result = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      console.error("Gemini API error status:", upstream.status, "message:", result.error?.message || "No details");
+      return send(res, 502, { error: "Gemini could not generate a reply. Check the Gemini API key, model access and usage limits in AI Studio." }, origin || ALLOWED_ORIGIN);
+    }
+
+    let reply = result.output_text;
+    if (!reply && Array.isArray(result.output)) {
+      reply = result.output.flatMap(item => item.content || []).map(part => part.text || "").filter(Boolean).join("\n");
+    }
+    if (!reply) return send(res, 502, { error: "The AI returned an empty reply. Please try again." }, origin || ALLOWED_ORIGIN);
+    return send(res, 200, { reply: String(reply).trim(), model: MODEL }, origin || ALLOWED_ORIGIN);
+  } catch (error) {
+    console.error("Request error:", error.message);
+    const status = error.message === "Request too large" ? 413 : 400;
+    return send(res, status, { error: error.message || "Unexpected server error." }, origin || ALLOWED_ORIGIN);
+  }
+});
+
+server.listen(PORT, "0.0.0.0", () => console.log(`ZORKO Review AI listening on port ${PORT}`));
