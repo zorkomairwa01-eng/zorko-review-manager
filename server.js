@@ -98,13 +98,13 @@ Star rating: ${rating}/5
 Customer review:
 ${review}`;
 
-    const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY
       },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }] })
+      body: JSON.stringify({ model: MODEL, input: prompt })
     });
 
     const result = await upstream.json().catch(() => ({}));
