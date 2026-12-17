@@ -105,21 +105,27 @@ Star rating: ${rating}/5
 Customer review:
 ${review}`;
 
-    const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        input: prompt,
-        store: false,
-        generation_config: { max_output_tokens: 256 }
-      })
-    });
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+    const requestBody = {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { maxOutputTokens: 256, temperature: 0.6 }
+    };
+    let upstream;
+    let result = {};
+    for (let attempt = 0; attempt < 3; attempt++) {
+      upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": GEMINI_API_KEY
+        },
+        body: JSON.stringify(requestBody)
+      });
+      result = await upstream.json().catch(() => ({}));
+      if (upstream.ok || ![429, 500, 502, 503, 504].includes(upstream.status) || attempt === 2) break;
+      await new Promise(resolve => setTimeout(resolve, 700 * (2 ** attempt)));
+    }
 
-    const result = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
       console.error("Gemini API error status:", upstream.status, "message:", result.error?.message || "No details");
       return send(res, 502, {
@@ -130,13 +136,7 @@ ${review}`;
       }, origin || ALLOWED_ORIGIN);
     }
 
-    let reply = result.output_text;
-    if (!reply && Array.isArray(result.steps)) {
-      reply = result.steps.flatMap(step => step.content || []).map(part => part.text || "").filter(Boolean).join("\n");
-    }
-    if (!reply && Array.isArray(result.output)) {
-      reply = result.output.flatMap(item => item.content || []).map(part => part.text || "").filter(Boolean).join("\n");
-    }
+    const reply = result.candidates?.[0]?.content?.parts?.map(part => part.text || "").filter(Boolean).join("\\n");
     if (!reply) return send(res, 502, { error: "The AI returned an empty reply. Please try again." }, origin || ALLOWED_ORIGIN);
     return send(res, 200, { reply: String(reply).trim(), model: MODEL }, origin || ALLOWED_ORIGIN);
   } catch (error) {
