@@ -113,8 +113,9 @@ ${review}`;
       },
       body: JSON.stringify({
         model: MODEL,
+        input: prompt,
         store: false,
-        input: [{ type: "user_input", content: [{ type: "text", text: prompt }] }]
+        generation_config: { max_output_tokens: 256 }
       })
     });
 
