@@ -111,16 +111,28 @@ ${review}`;
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY
       },
-      body: JSON.stringify({ model: MODEL, input: prompt })
+      body: JSON.stringify({
+        model: MODEL,
+        store: false,
+        input: [{ type: "user_input", content: [{ type: "text", text: prompt }] }]
+      })
     });
 
     const result = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
       console.error("Gemini API error status:", upstream.status, "message:", result.error?.message || "No details");
-      return send(res, 502, { error: "Gemini could not generate a reply. Check the Gemini API key, model access and usage limits in AI Studio." }, origin || ALLOWED_ORIGIN);
+      return send(res, 502, {
+        error: "Gemini API request failed.",
+        upstreamStatus: upstream.status,
+        detail: String(result.error?.message || "No error details returned by Google").slice(0, 500),
+        model: MODEL
+      }, origin || ALLOWED_ORIGIN);
     }
 
     let reply = result.output_text;
+    if (!reply && Array.isArray(result.steps)) {
+      reply = result.steps.flatMap(step => step.content || []).map(part => part.text || "").filter(Boolean).join("\n");
+    }
     if (!reply && Array.isArray(result.output)) {
       reply = result.output.flatMap(item => item.content || []).map(part => part.text || "").filter(Boolean).join("\n");
     }
