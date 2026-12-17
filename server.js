@@ -75,6 +75,26 @@ const server = http.createServer(async (req, res) => {
     }, origin || ALLOWED_ORIGIN);
   }
 
+  if (req.method === "GET" && pathname === "/diagnostics") {
+    if (!GEMINI_API_KEY) return send(res, 503, { ok: false, error: "GEMINI_API_KEY is missing in Render Environment." }, origin || ALLOWED_ORIGIN);
+    try {
+      const testResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with only the word OK." }] }] })
+      });
+      const testData = await testResponse.json().catch(() => ({}));
+      if (!testResponse.ok) return send(res, 200, {
+        ok: false, model: MODEL, googleStatus: testResponse.status,
+        googleError: String(testData.error?.message || "Google returned an unspecified error").slice(0, 700)
+      }, origin || ALLOWED_ORIGIN);
+      const reply = testData.candidates?.[0]?.content?.parts?.map(part => part.text || "").filter(Boolean).join("\n") || "";
+      return send(res, 200, { ok: Boolean(reply), model: MODEL, testReply: reply || "No text returned by Google" }, origin || ALLOWED_ORIGIN);
+    } catch (error) {
+      return send(res, 200, { ok: false, model: MODEL, googleError: String(error.message || error).slice(0, 500) }, origin || ALLOWED_ORIGIN);
+    }
+  }
+
   if (req.method !== "POST" || pathname !== "/api/reply") {
     return send(res, 404, { error: "Not found" }, origin || ALLOWED_ORIGIN);
   }
