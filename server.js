@@ -107,15 +107,16 @@ const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
     const review = String(body.review || "").trim();
     const rating = Number(body.rating);
-    const language = ["hi", "en", "auto"].includes(body.language) ? body.language : "auto";
+    const language = ["hi", "en", "hinglish", "auto"].includes(body.language) ? body.language : "hinglish";
     if (!review) return send(res, 400, { error: "Please provide the customer review." }, origin || ALLOWED_ORIGIN);
     if (review.length > 2_000) return send(res, 400, { error: "Review is too long. Maximum 2,000 characters." }, origin || ALLOWED_ORIGIN);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return send(res, 400, { error: "Rating must be from 1 to 5." }, origin || ALLOWED_ORIGIN);
 
     const prompt = `You write customer review replies for ZORKO — Brands Of Food Lovers, a 100% pure vegetarian cafe in Mairwa, India.
-Write ONE natural, concise, warm, professional reply to the review below.
+Write ONE warm, professional, natural reply of about 50–100 words (never exceed 120 words) to the review below. Use 2–4 relevant, tasteful emojis; do not overuse them.
 Rules:
-- Reply in the review's language when language is auto; otherwise use ${language === "hi" ? "Hindi" : "English"}.
+- If language is auto, match the review language. Otherwise use ${language === "hi" ? "Hindi in Devanagari" : language === "en" ? "English" : "natural Hinglish written in Roman script, mixing Hindi and English conversationally"}.
+- For Hinglish, sound natural and friendly, like a real Indian cafe owner; avoid overly formal or forced translations.
 - Thank the customer appropriately and address only details actually present in the review.
 - Do not invent events, dishes ordered, staff actions, refunds, compensation, contact details, or promises.
 - For complaints, acknowledge the issue and apologise sincerely without arguing or admitting unverified liability.
@@ -128,7 +129,7 @@ ${review}`;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
     const requestBody = {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { maxOutputTokens: 256, temperature: 0.6 }
+      generationConfig: { maxOutputTokens: 400, temperature: 0.6 }
     };
     let upstream;
     let result = {};
