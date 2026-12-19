@@ -141,7 +141,7 @@ async function handleGoogleRoutes(req, res, pathname) {
   if (pathname === "/api/google/locations" && req.method === "GET") {
     try {
       const token = await getAccessToken();
-      const response = await fetch("https://mybusinessbusinessinformation.googleapis.com/v1/accounts/-/locations?readMask=name,title,storefrontAddress&pageSize=100", {
+      const response = await fetch("https://mybusinessbusinessinformation.googleapis.com/v1alpha/accounts/-/locations?readMask=name,title,storefrontAddress&pageSize=100", {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await response.json().catch(() => ({}));
