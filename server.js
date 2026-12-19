@@ -1,4 +1,5 @@
 const http = require("node:http");
+const { handleGoogleRoutes } = require("./google-oauth");
 
 const PORT = process.env.PORT || 10000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
@@ -64,6 +65,8 @@ const server = http.createServer(async (req, res) => {
     });
     return res.end();
   }
+
+  if (await handleGoogleRoutes(req, res, pathname)) return;
 
   if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
     return send(res, 200, {
