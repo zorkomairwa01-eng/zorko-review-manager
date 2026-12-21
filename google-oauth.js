@@ -154,7 +154,7 @@ async function handleGoogleRoutes(req, res, pathname) {
     try {
       const token = await getAccessToken();
       const accountId = String(new URL(req.url, "https://localhost").searchParams.get("accountId") || "");
-      if (!/^accounts\\/[A-Za-z0-9_-]+$/.test(accountId)) {
+      if (!/^accounts\/[A-Za-z0-9_-]+$/.test(accountId)) {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Provide a valid accountId in the format accounts/123456." }));
         return true;
