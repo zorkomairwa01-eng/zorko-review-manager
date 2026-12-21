@@ -16,15 +16,20 @@ function html(res, status, message) {
 async function ensureDb() {
   if (!pool) throw new Error("DATABASE_URL is not configured. Add a Render PostgreSQL database first.");
   await pool.query(`CREATE TABLE IF NOT EXISTS google_oauth_tokens (
-    id UUID PRIMARY KEY,
+    token_key TEXT PRIMARY KEY,
+    google_account_email TEXT NOT NULL,
     refresh_token TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  await pool.query("ALTER TABLE google_oauth_tokens ADD COLUMN IF NOT EXISTS token_key TEXT");
+  await pool.query("ALTER TABLE google_oauth_tokens ADD COLUMN IF NOT EXISTS google_account_email TEXT");
+  await pool.query("UPDATE google_oauth_tokens SET token_key = 'primary' WHERE token_key IS NULL");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS google_oauth_tokens_token_key_idx ON google_oauth_tokens (token_key)");
 }
 
 async function getAccessToken() {
   await ensureDb();
-  const { rows } = await pool.query("SELECT refresh_token FROM google_oauth_tokens WHERE id = $1::uuid", ["00000000-0000-0000-0000-000000000001"]);
+  const { rows } = await pool.query("SELECT refresh_token FROM google_oauth_tokens WHERE token_key = $1", ["primary"]);
   if (!rows[0]) throw new Error("Google account is not connected yet. Visit /auth/google first.");
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -105,8 +110,8 @@ async function handleGoogleRoutes(req, res, pathname) {
       const googleEmail = String(profile.email || "").trim().toLowerCase();
       if (!profileResponse.ok || !googleEmail) throw new Error("Could not retrieve the Google account email. Please reconnect and approve the email permission.");
       await pool.query(
-        "INSERT INTO google_oauth_tokens (id, google_account_email, refresh_token, updated_at) VALUES ($1::uuid, $2, $3, NOW()) ON CONFLICT (id) DO UPDATE SET google_account_email = EXCLUDED.google_account_email, refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
-        ["00000000-0000-0000-0000-000000000001", googleEmail, data.refresh_token]
+        "INSERT INTO google_oauth_tokens (token_key, google_account_email, refresh_token, updated_at) VALUES ($1, $2, $3, NOW()) ON CONFLICT (token_key) DO UPDATE SET google_account_email = EXCLUDED.google_account_email, refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
+        ["primary", googleEmail, data.refresh_token]
       );
       html(res, 200, "Google account connected successfully. You can close this tab and return to ZORKO Review Manager.");
     } catch (error) {
@@ -119,9 +124,9 @@ async function handleGoogleRoutes(req, res, pathname) {
   if (pathname === "/api/google/status" && req.method === "GET") {
     try {
       await ensureDb();
-      const { rows } = await pool.query("SELECT updated_at FROM google_oauth_tokens WHERE id = $1::uuid", ["00000000-0000-0000-0000-000000000001"]);
+      const { rows } = await pool.query("SELECT updated_at, google_account_email FROM google_oauth_tokens WHERE token_key = $1", ["00000000-0000-0000-0000-000000000001"]);
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ connected: Boolean(rows[0]), connectedAt: rows[0]?.updated_at || null }));
+      res.end(JSON.stringify({ connected: Boolean(rows[0]), email: rows[0]?.google_account_email || null, connectedAt: rows[0]?.updated_at || null }));
     } catch (error) {
       res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ connected: false, error: error.message }));
