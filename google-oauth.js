@@ -153,7 +153,16 @@ async function handleGoogleRoutes(req, res, pathname) {
   if (pathname === "/api/google/locations" && req.method === "GET") {
     try {
       const token = await getAccessToken();
-      const response = await fetch("https://mybusinessbusinessinformation.googleapis.com/v1alpha/accounts/-/locations?readMask=name,title,storefrontAddress&pageSize=100", {
+      const accountId = String(new URL(req.url, "https://localhost").searchParams.get("accountId") || "");
+      if (!/^accounts\\/[A-Za-z0-9_-]+$/.test(accountId)) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Provide a valid accountId in the format accounts/123456." }));
+        return true;
+      }
+      const endpoint = new URL(`https://mybusinessbusinessinformation.googleapis.com/v1/${accountId}/locations`);
+      endpoint.searchParams.set("readMask", "name,title,storefrontAddress");
+      endpoint.searchParams.set("pageSize", "100");
+      const response = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await response.json().catch(() => ({}));
