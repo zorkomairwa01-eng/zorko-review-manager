@@ -33,7 +33,7 @@ async function checkBackend(){
  catch(e){status.textContent='Could not connect. Check the URL and service status.';}
 }
 async function fetchGoogleReviews(){
- const base=document.getElementById('backend').value.trim().replace(/\\/$/,'');
+ const base=document.getElementById('backend').value.trim().replace(/\/$/,'');
  const box=document.getElementById('googleReviewResults');
  const status=document.getElementById('googleReviewStatus');
  const list=document.getElementById('googleReviewList');
