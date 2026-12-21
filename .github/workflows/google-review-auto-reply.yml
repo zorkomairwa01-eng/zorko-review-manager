@@ -2,7 +2,7 @@ name: ZORKO Google Review Auto Reply
 
 on:
   schedule:
-    # Run every five minutes, offset from the top of the hour to reduce queue delays.
+    # Run every fifteen minutes so the free Neon database can scale to zero between checks.
     - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
 
