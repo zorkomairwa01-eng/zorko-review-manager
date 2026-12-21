@@ -9,6 +9,32 @@ const pool = process.env.DATABASE_URL
   : null;
 const pendingStates = new Map();
 
+async function readJsonBody(req) {
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 16_000) throw new Error("Request body too large");
+  }
+  return JSON.parse(raw || "{}");
+}
+
+function sendGoogleJson(res, status, data) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+    "Vary": "Origin"
+  });
+  res.end(JSON.stringify(data));
+}
+
+function passwordMatches(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 function html(res, status, message) {
   res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
   res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>ZORKO Google connection</title><main style="font:16px Arial;max-width:640px;margin:48px auto;padding:20px"><h2>ZORKO Review Manager</h2><p>${message}</p></main>`);
@@ -26,6 +52,12 @@ async function ensureDb() {
   // a unique, NOT NULL Google email rather than a token_key column.
   await pool.query("ALTER TABLE google_oauth_tokens ADD COLUMN IF NOT EXISTS refresh_token TEXT");
   await pool.query("ALTER TABLE google_oauth_tokens ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()");
+  await pool.query(`CREATE TABLE IF NOT EXISTS google_auto_reply_log (
+    review_name TEXT PRIMARY KEY,
+    reply_text TEXT NOT NULL,
+    posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    google_reply_state TEXT
+  )`);
 }
 
 async function getAccessToken() {
@@ -195,6 +227,85 @@ async function handleGoogleRoutes(req, res, pathname) {
     } catch (error) {
       res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ error: error.message }));
+    }
+    return true;
+  }
+
+  if (pathname === "/api/google/reviews/reply" && req.method === "POST") {
+    try {
+      if (!process.env.DASHBOARD_PASSWORD) {
+        sendGoogleJson(res, 503, { error: "Set DASHBOARD_PASSWORD in Render Environment before enabling automatic public replies." });
+        return true;
+      }
+      if (!passwordMatches(req.headers["x-dashboard-password"], process.env.DASHBOARD_PASSWORD)) {
+        sendGoogleJson(res, 401, { error: "Dashboard password is missing or incorrect. Automatic reply was not posted." });
+        return true;
+      }
+
+      const body = await readJsonBody(req);
+      const reviewName = String(body.reviewName || "").trim();
+      const comment = String(body.comment || "").trim();
+      if (!/^locations\/[A-Za-z0-9_-]+\/reviews\/[A-Za-z0-9_-]+$/.test(reviewName)) {
+        sendGoogleJson(res, 400, { error: "Invalid Google review resource name." });
+        return true;
+      }
+      if (!comment || comment.length > 5000) {
+        sendGoogleJson(res, 400, { error: "Reply must contain 1 to 5,000 characters." });
+        return true;
+      }
+
+      await ensureDb();
+      const { rows: prior } = await pool.query(
+        "SELECT review_name FROM google_auto_reply_log WHERE review_name = $1 LIMIT 1",
+        [reviewName]
+      );
+      if (prior.length) {
+        sendGoogleJson(res, 200, { ok: true, alreadyPosted: true, message: "This review already has an automatic reply recorded." });
+        return true;
+      }
+
+      const token = await getAccessToken();
+      const reviewUrl = `https://businessprofilereviews.googleapis.com/v1alpha/${reviewName}`;
+      const currentResponse = await fetch(reviewUrl, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const currentReview = await currentResponse.json().catch(() => ({}));
+      if (!currentResponse.ok) {
+        sendGoogleJson(res, currentResponse.status, { error: currentReview.error?.message || "Could not verify the current Google review before posting." });
+        return true;
+      }
+      if (currentReview.reviewReply?.comment) {
+        sendGoogleJson(res, 409, { error: "This review already has an owner reply. It was not overwritten.", alreadyReplied: true });
+        return true;
+      }
+
+      const response = await fetch(`${reviewUrl}/reply`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ comment })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        sendGoogleJson(res, response.status, { error: result.error?.message || "Google did not accept the reply." });
+        return true;
+      }
+
+      await pool.query(
+        "INSERT INTO google_auto_reply_log (review_name, reply_text, google_reply_state) VALUES ($1, $2, $3) ON CONFLICT (review_name) DO NOTHING",
+        [reviewName, comment, result.reviewReplyState || null]
+      );
+      sendGoogleJson(res, 200, {
+        ok: true,
+        posted: true,
+        reviewReplyState: result.reviewReplyState || "PENDING",
+        message: "Reply submitted to Google. Google moderation may take time."
+      });
+    } catch (error) {
+      console.error("Google review auto-reply error:", error.message);
+      sendGoogleJson(res, 500, { error: error.message || "Automatic reply failed." });
     }
     return true;
   }
