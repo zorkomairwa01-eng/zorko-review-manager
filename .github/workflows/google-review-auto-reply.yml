@@ -1,0 +1,36 @@
+name: ZORKO Google Review Auto Reply
+
+on:
+  schedule:
+    # Run every five minutes, offset from the top of the hour to reduce queue delays.
+    - cron: "3-58/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zorko-google-review-auto-reply
+  cancel-in-progress: false
+
+jobs:
+  auto-reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Process new ZORKO Mairwa reviews
+        env:
+          AUTOMATION_SECRET: \${{ secrets.ZORKO_AUTOMATION_SECRET }}
+        shell: bash
+        run: |
+          if [ -z "$AUTOMATION_SECRET" ]; then
+            echo "::error::Repository secret ZORKO_AUTOMATION_SECRET is not configured."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 --max-time 180 \
+            --request POST \
+            --header "Authorization: Bearer $AUTOMATION_SECRET" \
+            --header "Accept: application/json" \
+            https://zorko-review-ai.onrender.com/api/automation/run
