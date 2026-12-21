@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 
 const SCOPE = "openid email https://www.googleapis.com/auth/business.manage";
 const REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI;
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io";
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
   : null;
@@ -125,10 +126,10 @@ async function handleGoogleRoutes(req, res, pathname) {
     try {
       await ensureDb();
       const { rows } = await pool.query("SELECT updated_at, google_account_email FROM google_oauth_tokens WHERE refresh_token IS NOT NULL ORDER BY updated_at DESC LIMIT 1");
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ connected: Boolean(rows[0]), email: rows[0]?.google_account_email || null, connectedAt: rows[0]?.updated_at || null }));
     } catch (error) {
-      res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ connected: false, error: error.message }));
     }
     return true;
@@ -141,10 +142,10 @@ async function handleGoogleRoutes(req, res, pathname) {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await response.json().catch(() => ({}));
-      res.writeHead(response.status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(response.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify(response.ok ? data : { error: data.error?.message || "Could not fetch Business Profile accounts" }));
     } catch (error) {
-      res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ error: error.message }));
     }
     return true;
@@ -155,7 +156,7 @@ async function handleGoogleRoutes(req, res, pathname) {
       const token = await getAccessToken();
       const accountId = String(new URL(req.url, "https://localhost").searchParams.get("accountId") || "");
       if (!/^accounts\/[A-Za-z0-9_-]+$/.test(accountId)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
         res.end(JSON.stringify({ error: "Provide a valid accountId in the format accounts/123456." }));
         return true;
       }
@@ -166,10 +167,10 @@ async function handleGoogleRoutes(req, res, pathname) {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await response.json().catch(() => ({}));
-      res.writeHead(response.status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(response.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify(response.ok ? data : { error: data.error?.message || "Could not fetch Business Profile locations" }));
     } catch (error) {
-      res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ error: error.message }));
     }
     return true;
@@ -180,7 +181,7 @@ async function handleGoogleRoutes(req, res, pathname) {
       const token = await getAccessToken();
       const locationId = String(new URL(req.url, "https://localhost").searchParams.get("locationId") || "");
       if (!/^locations\/[A-Za-z0-9_-]+$/.test(locationId)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
         res.end(JSON.stringify({ error: "Provide a valid locationId in the format locations/123456." }));
         return true;
       }
@@ -189,16 +190,16 @@ async function handleGoogleRoutes(req, res, pathname) {
       endpoint.searchParams.set("orderBy", "updateTime desc");
       const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
       const data = await response.json().catch(() => ({}));
-      res.writeHead(response.status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(response.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify(response.ok ? data : { error: data.error?.message || "Could not fetch reviews" }));
     } catch (error) {
-      res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
       res.end(JSON.stringify({ error: error.message }));
     }
     return true;
   }
 
-  res.writeHead(404, { "Content-Type": "application/json" });
+  res.writeHead(404, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": ALLOWED_ORIGIN, "Vary": "Origin" });
   res.end(JSON.stringify({ error: "Google route not found" }));
   return true;
 }
