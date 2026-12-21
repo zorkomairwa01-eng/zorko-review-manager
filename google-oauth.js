@@ -1,7 +1,7 @@
 const { Pool } = require("pg");
 const crypto = require("node:crypto");
 
-const SCOPE = "https://www.googleapis.com/auth/business.manage";
+const SCOPE = "openid email https://www.googleapis.com/auth/business.manage";
 const REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI;
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
@@ -97,9 +97,16 @@ async function handleGoogleRoutes(req, res, pathname) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error_description || data.error || "Google token exchange failed");
       if (!data.refresh_token) throw new Error("Google did not return a refresh token. Revoke the app's access in your Google Account and reconnect.");
+      if (!data.access_token) throw new Error("Google did not return an access token.");
+      const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+        headers: { Authorization: `Bearer ${data.access_token}` }
+      });
+      const profile = await profileResponse.json().catch(() => ({}));
+      const googleEmail = String(profile.email || "").trim().toLowerCase();
+      if (!profileResponse.ok || !googleEmail) throw new Error("Could not retrieve the Google account email. Please reconnect and approve the email permission.");
       await pool.query(
-        "INSERT INTO google_oauth_tokens (id, refresh_token, updated_at) VALUES ($1::uuid, $2, NOW()) ON CONFLICT (id) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
-        ["00000000-0000-0000-0000-000000000001", data.refresh_token]
+        "INSERT INTO google_oauth_tokens (id, google_account_email, refresh_token, updated_at) VALUES ($1::uuid, $2, $3, NOW()) ON CONFLICT (id) DO UPDATE SET google_account_email = EXCLUDED.google_account_email, refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
+        ["00000000-0000-0000-0000-000000000001", googleEmail, data.refresh_token]
       );
       html(res, 200, "Google account connected successfully. You can close this tab and return to ZORKO Review Manager.");
     } catch (error) {
