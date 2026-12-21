@@ -84,7 +84,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": origin || ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Content-Type, X-Dashboard-Password",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin"
     });
