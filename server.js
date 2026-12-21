@@ -4,7 +4,7 @@ const { Pool } = require("pg");
 
 const PORT = process.env.PORT || 10000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io";
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io").replace(/^(https?:\/\/[^/]+).*$/, "$1");
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 8;
