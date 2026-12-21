@@ -28,11 +28,17 @@ function sendGoogleJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function passwordMatches(provided, expected) {
-  if (!provided || !expected) return false;
-  const a = Buffer.from(String(provided));
-  const b = Buffer.from(String(expected));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+async function getDashboardSession(req) {
+  const match = String(req.headers.authorization || "").match(/^Bearer\\s+(.+)$/i);
+  const rawToken = match?.[1]?.trim();
+  if (!rawToken || rawToken.length < 32) return null;
+  const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+  await ensureDb();
+  const { rows } = await pool.query(
+    "SELECT google_account_email FROM google_oauth_sessions WHERE token_hash = $1 AND expires_at > NOW() LIMIT 1",
+    [tokenHash]
+  );
+  return rows[0]?.google_account_email || null;
 }
 
 function html(res, status, message) {
@@ -58,6 +64,13 @@ async function ensureDb() {
     posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     google_reply_state TEXT
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS google_oauth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    google_account_email TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query("DELETE FROM google_oauth_sessions WHERE expires_at < NOW() - INTERVAL '7 days'");
 }
 
 async function getAccessToken() {
@@ -146,7 +159,17 @@ async function handleGoogleRoutes(req, res, pathname) {
         "INSERT INTO google_oauth_tokens (google_account_email, refresh_token, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (google_account_email) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
         [googleEmail, data.refresh_token]
       );
-      html(res, 200, "Google account connected successfully. You can close this tab and return to ZORKO Review Manager.");
+      const dashboardToken = crypto.randomBytes(32).toString("base64url");
+      const dashboardTokenHash = crypto.createHash("sha256").update(dashboardToken).digest("hex");
+      await pool.query(
+        "INSERT INTO google_oauth_sessions (token_hash, google_account_email, expires_at) VALUES ($1, $2, NOW() + INTERVAL '12 hours')",
+        [dashboardTokenHash, googleEmail]
+      );
+      const frontend = new URL(process.env.FRONTEND_URL || "https://zorkomairwa01-eng.github.io/zorko-review-manager/");
+      frontend.hash = "zorkoSession=" + encodeURIComponent(dashboardToken);
+      res.writeHead(302, { Location: frontend.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      res.end();
+
     } catch (error) {
       console.error("Google OAuth callback error:", error.message);
       html(res, 500, "Google connection could not be completed. Check the Render logs and required API setup, then try again.");
@@ -233,12 +256,9 @@ async function handleGoogleRoutes(req, res, pathname) {
 
   if (pathname === "/api/google/reviews/reply" && req.method === "POST") {
     try {
-      if (!process.env.DASHBOARD_PASSWORD) {
-        sendGoogleJson(res, 503, { error: "Set DASHBOARD_PASSWORD in Render Environment before enabling automatic public replies." });
-        return true;
-      }
-      if (!passwordMatches(req.headers["x-dashboard-password"], process.env.DASHBOARD_PASSWORD)) {
-        sendGoogleJson(res, 401, { error: "Dashboard password is missing or incorrect. Automatic reply was not posted." });
+      const sessionEmail = await getDashboardSession(req);
+      if (!sessionEmail) {
+        sendGoogleJson(res, 401, { error: "Google sign-in session expired or missing. Reconnect your Google account using the Connect Google button." });
         return true;
       }
 
