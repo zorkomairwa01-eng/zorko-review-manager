@@ -421,7 +421,7 @@ async function handleGoogleRoutes(req, res, pathname) {
         if (!locationsResponse.ok) throw new Error(locationsData.error?.message || "Could not fetch Business Profile locations.");
         for (const location of (locationsData.locations || [])) {
           const title = String(location.title || "").toLowerCase();
-          const address = JSON.stringify(location.storefrontAddress || {}).toLowerCase();
+          const address = location.storefrontAddress ? JSON.stringify(location.storefrontAddress).toLowerCase() : "";
           if (location.name && title.includes("zorko") && (!address || address.includes("mairwa"))) {
             targetLocations.push(location);
           }
