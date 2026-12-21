@@ -137,7 +137,7 @@ async function autoPostNewReviews(reviews,base){
 async function fetchGoogleReviews(options={}){
  if(googleFetchInProgress)return;
  googleFetchInProgress=true;
- const base=document.getElementById('backend').value.trim().replace(/\\/$/,'');
+ const base=document.getElementById('backend').value.trim().replace(/\/$/,'');
  const box=document.getElementById('googleReviewResults');
  const status=document.getElementById('googleReviewStatus');
  const list=document.getElementById('googleReviewList');
