@@ -41,6 +41,38 @@ async function getDashboardSession(req) {
   return rows[0]?.google_account_email || null;
 }
 
+function automationSecretMatches(headerValue) {
+  const expected = String(process.env.REVIEW_AUTOMATION_SECRET || "");
+  const supplied = String(headerValue || "").replace(/^Bearer\\s+/i, "");
+  if (!expected || !supplied) return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function parseStarRating(value) {
+  const match = String(value || "").toUpperCase().match(/[1-5]/);
+  return match ? Number(match[0]) : 0;
+}
+
+function isSensitiveReview(review) {
+  const text = String(review.comment || "").toLowerCase();
+  return /(food poisoning|poison|sick|illness|hospital|allerg|hygiene|dirty|unclean|insect|bug in|hair in|foreign object|discriminat|harass|threat|police|lawyer|legal|refund|payment|fraud|scam|abuse|injur|burn|unsafe|contaminat)/i.test(text);
+}
+
+async function generateReplyInternally(reviewText, rating) {
+  const port = process.env.PORT || 10000;
+  const response = await fetch(`http://127.0.0.1:${port}/api/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ review: reviewText, rating, language: "hinglish" }),
+    signal: AbortSignal.timeout(45_000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.reply) throw new Error(data.error || "AI reply generation failed");
+  return String(data.reply).trim();
+}
+
 function html(res, status, message) {
   res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
   res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>ZORKO Google connection</title><main style="font:16px Arial;max-width:640px;margin:48px auto;padding:20px"><h2>ZORKO Review Manager</h2><p>${message}</p></main>`);
@@ -71,6 +103,11 @@ async function ensureDb() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
   await pool.query("DELETE FROM google_oauth_sessions WHERE expires_at < NOW() - INTERVAL '7 days'");
+  await pool.query(`CREATE TABLE IF NOT EXISTS google_auto_reply_settings (
+    setting_key TEXT PRIMARY KEY,
+    enabled_since TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
 }
 
 async function getAccessToken() {
@@ -93,7 +130,7 @@ async function getAccessToken() {
 }
 
 async function handleGoogleRoutes(req, res, pathname) {
-  if (!pathname.startsWith("/auth/google") && pathname !== "/oauth2callback" && !pathname.startsWith("/api/google/")) return false;
+  if (!pathname.startsWith("/auth/google") && pathname !== "/oauth2callback" && !pathname.startsWith("/api/google/") && pathname !== "/api/automation/run") return false;
 
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET || !REDIRECT_URI) {
     html(res, 503, "Google OAuth is not configured yet. Add the required GOOGLE_* environment variables in Render.");
@@ -326,6 +363,175 @@ async function handleGoogleRoutes(req, res, pathname) {
     } catch (error) {
       console.error("Google review auto-reply error:", error.message);
       sendGoogleJson(res, 500, { error: error.message || "Automatic reply failed." });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/automation/run" && req.method === "POST") {
+    try {
+      if (!automationSecretMatches(req.headers.authorization)) {
+        sendGoogleJson(res, 401, { error: "Automation authentication failed." });
+        return true;
+      }
+      await ensureDb();
+
+      const { rows: settingsRows } = await pool.query(
+        "SELECT enabled_since FROM google_auto_reply_settings WHERE setting_key = $1 LIMIT 1",
+        ["zorko-mairwa"]
+      );
+      if (!settingsRows.length) {
+        await pool.query(
+          "INSERT INTO google_auto_reply_settings (setting_key, enabled_since) VALUES ($1, NOW()) ON CONFLICT (setting_key) DO NOTHING",
+          ["zorko-mairwa"]
+        );
+        sendGoogleJson(res, 200, {
+          ok: true,
+          baselineEstablished: true,
+          posted: 0,
+          message: "Automation baseline saved. Older reviews will not be auto-replied; new reviews will be checked on the next schedule."
+        });
+        return true;
+      }
+      const enabledSince = new Date(settingsRows[0].enabled_since);
+      const token = await getAccessToken();
+
+      const accountResponse = await fetch("https://mybusinessaccountmanagement.googleapis.com/v1/accounts", {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(30_000)
+      });
+      const accountsData = await accountResponse.json().catch(() => ({}));
+      if (!accountResponse.ok) throw new Error(accountsData.error?.message || "Could not fetch Google Business Profile accounts.");
+      const accounts = accountsData.accounts || [];
+      if (!accounts.length) {
+        sendGoogleJson(res, 200, { ok: true, posted: 0, message: "No Business Profile accounts were returned for the connected Google owner." });
+        return true;
+      }
+
+      const targetLocations = [];
+      for (const account of accounts) {
+        if (!/^accounts\\/[A-Za-z0-9_-]+$/.test(String(account.name || ""))) continue;
+        const locationsUrl = new URL(`https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations`);
+        locationsUrl.searchParams.set("readMask", "name,title,storefrontAddress");
+        locationsUrl.searchParams.set("pageSize", "100");
+        const locationsResponse = await fetch(locationsUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(30_000)
+        });
+        const locationsData = await locationsResponse.json().catch(() => ({}));
+        if (!locationsResponse.ok) throw new Error(locationsData.error?.message || "Could not fetch Business Profile locations.");
+        for (const location of (locationsData.locations || [])) {
+          const title = String(location.title || "").toLowerCase();
+          const address = JSON.stringify(location.storefrontAddress || {}).toLowerCase();
+          if (location.name && title.includes("zorko") && (!address || address.includes("mairwa"))) {
+            targetLocations.push(location);
+          }
+        }
+      }
+
+      if (!targetLocations.length) {
+        sendGoogleJson(res, 200, {
+          ok: true,
+          posted: 0,
+          message: "No matching ZORKO Mairwa location was found. For safety, no other Business Profile location was processed."
+        });
+        return true;
+      }
+
+      let posted = 0;
+      let skipped = 0;
+      let failed = 0;
+      let checked = 0;
+      const maxPostsPerRun = 3;
+
+      for (const location of targetLocations) {
+        if (posted >= maxPostsPerRun) break;
+        const reviewsUrl = new URL(`https://businessprofilereviews.googleapis.com/v1alpha/${location.name}/reviews`);
+        reviewsUrl.searchParams.set("pageSize", "50");
+        reviewsUrl.searchParams.set("orderBy", "updateTime desc");
+        let pageToken = "";
+        let pages = 0;
+
+        do {
+          if (posted >= maxPostsPerRun || pages >= 3) break;
+          if (pageToken) reviewsUrl.searchParams.set("pageToken", pageToken);
+          const reviewsResponse = await fetch(reviewsUrl, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(30_000)
+          });
+          const reviewsData = await reviewsResponse.json().catch(() => ({}));
+          if (!reviewsResponse.ok) throw new Error(reviewsData.error?.message || "Could not fetch Business Profile reviews.");
+          for (const review of (reviewsData.reviews || [])) {
+            if (posted >= maxPostsPerRun) break;
+            checked++;
+            const createdAt = Date.parse(review.createTime || "");
+            if (!review.name || !Number.isFinite(createdAt) || createdAt < enabledSince.getTime()) {
+              skipped++;
+              continue;
+            }
+            const stars = parseStarRating(review.starRating);
+            if (stars < 4 || stars > 5 || review.reviewReply?.comment || isSensitiveReview(review)) {
+              skipped++;
+              continue;
+            }
+            const { rows: priorRows } = await pool.query(
+              "SELECT review_name FROM google_auto_reply_log WHERE review_name = $1 LIMIT 1",
+              [review.name]
+            );
+            if (priorRows.length) {
+              skipped++;
+              continue;
+            }
+
+            try {
+              const reviewComment = String(review.comment || `Customer left a ${stars}-star rating without a written comment.`).slice(0, 2000);
+              const replyText = await generateReplyInternally(reviewComment, stars);
+              const currentUrl = `https://businessprofilereviews.googleapis.com/v1alpha/${review.name}`;
+              const currentResponse = await fetch(currentUrl, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(30_000)
+              });
+              const currentReview = await currentResponse.json().catch(() => ({}));
+              if (!currentResponse.ok) throw new Error(currentReview.error?.message || "Could not re-check the review before posting.");
+              if (currentReview.reviewReply?.comment) {
+                skipped++;
+                continue;
+              }
+
+              const postResponse = await fetch(`${currentUrl}/reply`, {
+                method: "PATCH",
+                headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ comment: replyText }),
+                signal: AbortSignal.timeout(30_000)
+              });
+              const postData = await postResponse.json().catch(() => ({}));
+              if (!postResponse.ok) throw new Error(postData.error?.message || "Google did not accept the reply.");
+              await pool.query(
+                "INSERT INTO google_auto_reply_log (review_name, reply_text, google_reply_state) VALUES ($1, $2, $3) ON CONFLICT (review_name) DO NOTHING",
+                [review.name, replyText, postData.reviewReplyState || "PENDING"]
+              );
+              posted++;
+            } catch (error) {
+              failed++;
+              console.error("Scheduled auto-reply failed:", review.name, error.message);
+            }
+          }
+          pageToken = reviewsData.nextPageToken || "";
+          pages++;
+        } while (pageToken);
+      }
+
+      sendGoogleJson(res, 200, {
+        ok: true,
+        baselineEstablished: false,
+        checked,
+        posted,
+        skipped,
+        failed,
+        message: "Scheduled review processing finished."
+      });
+    } catch (error) {
+      console.error("Scheduled review automation failed:", error.message);
+      sendGoogleJson(res, 500, { error: error.message || "Scheduled review processing failed." });
     }
     return true;
   }
