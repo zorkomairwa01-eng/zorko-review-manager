@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 
 const SCOPE = "openid email https://www.googleapis.com/auth/business.manage";
 const REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI;
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io";
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "https://zorkomairwa01-eng.github.io").replace(/^(https?:\/\/[^/]+).*$/, "$1");
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
   : null;
