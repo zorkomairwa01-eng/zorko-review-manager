@@ -32,6 +32,15 @@ async function checkBackend(){
  try{const r=await fetch(base+'/health');const d=await r.json();status.textContent=r.ok&&d.ok?'Connected'+(d.apiKeyConfigured?' · API key configured':' · API key missing'):'Service did not respond correctly';}
  catch(e){status.textContent='Could not connect. Check the URL and service status.';}
 }
+function parseGoogleStarRating(value){
+ if(value && typeof value === 'object') value=value.value ?? value.name ?? value.rating ?? '';
+ if(typeof value === 'number' && Number.isFinite(value)) return Math.min(5,Math.max(1,Math.round(value)));
+ const raw=String(value ?? '').trim().toUpperCase();
+ const numeric=raw.match(/[1-5]/);
+ if(numeric) return Number(numeric[0]);
+ const names={ONE:1,TWO:2,THREE:3,FOUR:4,FIVE:5};
+ return names[raw.replace(/^STAR_RATING_/,'')] || 0;
+}
 async function fetchGoogleReviews(){
  const base=document.getElementById('backend').value.trim().replace(/\/$/,'');
  const box=document.getElementById('googleReviewResults');
@@ -61,7 +70,7 @@ async function fetchGoogleReviews(){
   status.textContent=allReviews.length+' review(s) loaded. Select a review to draft a reply.';
   if(!allReviews.length){list.textContent='No reviews were returned. Check that the connected Google account manages the correct Mairwa location.';return;}
   list.innerHTML=allReviews.map((r,i)=>{
-   const stars=Number(r.starRating?.replace('STAR_RATING_',''))||0;
+   const stars=parseGoogleStarRating(r.starRating);
    const reviewText=(r.comment||'No written comment').replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
    const title=(r.locationTitle||'ZORKO location').replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
    return '<div class="sample"><b>'+ '★'.repeat(stars) + '☆'.repeat(5-stars) +'</b> <b>'+title+'</b><p>'+reviewText+'</p><button class="btn" type="button" onclick="useFetchedReview('+i+')">Draft reply for this review</button></div>';
@@ -72,7 +81,7 @@ async function fetchGoogleReviews(){
 function useFetchedReview(index){
  const r=(window.zorkoFetchedReviews||[])[index];if(!r)return;
  document.getElementById('review').value=r.comment||'';
- const stars=Number(r.starRating?.replace('STAR_RATING_',''))||5;
+ const stars=parseGoogleStarRating(r.starRating)||5;
  document.getElementById('rating').value=String(Math.min(5,Math.max(1,stars)));
  document.getElementById('aiStatus').textContent='Google review loaded. Click Generate AI reply.';
  document.getElementById('review').scrollIntoView({behavior:'smooth',block:'center'});
