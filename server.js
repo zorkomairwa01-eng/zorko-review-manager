@@ -1,5 +1,6 @@
 const http = require("node:http");
 const { handleGoogleRoutes } = require("./google-oauth");
+const { Pool } = require("pg");
 
 const PORT = process.env.PORT || 10000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
@@ -8,6 +9,30 @@ const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 8;
 const hits = new Map();
+const pool = process.env.DATABASE_URL
+  ? new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+      max: 5,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000
+    })
+  : null;
+
+async function ensureReviewDraftTable() {
+  if (!pool) return false;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS review_drafts (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+      review_text TEXT NOT NULL,
+      reply_text TEXT NOT NULL,
+      language VARCHAR(20) NOT NULL DEFAULT 'hinglish',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  return true;
+}
 
 function send(res, status, data, origin) {
   res.writeHead(status, {
@@ -73,6 +98,7 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: "ZORKO Review AI",
       apiKeyConfigured: Boolean(GEMINI_API_KEY),
+      databaseConfigured: Boolean(pool),
       health: "/health",
       replyEndpoint: "/api/reply"
     }, origin || ALLOWED_ORIGIN);
@@ -95,6 +121,29 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: Boolean(reply), model: MODEL, testReply: reply || "No text returned by Google" }, origin || ALLOWED_ORIGIN);
     } catch (error) {
       return send(res, 200, { ok: false, model: MODEL, googleError: String(error.message || error).slice(0, 500) }, origin || ALLOWED_ORIGIN);
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/reviews/save") {
+    if (!pool) return send(res, 503, { error: "Database is not configured. Add DATABASE_URL in Render Environment." }, origin || ALLOWED_ORIGIN);
+    try {
+      const body = await readBody(req);
+      const rating = Number(body.rating);
+      const review = String(body.review || "").trim();
+      const reply = String(body.reply || "").trim();
+      const language = ["hi", "en", "hinglish", "auto"].includes(body.language) ? body.language : "hinglish";
+      if (!review || !reply) return send(res, 400, { error: "Both review and reply are required." }, origin || ALLOWED_ORIGIN);
+      if (review.length > 2_000 || reply.length > 5_000) return send(res, 400, { error: "Review or reply is too long." }, origin || ALLOWED_ORIGIN);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) return send(res, 400, { error: "Rating must be from 1 to 5." }, origin || ALLOWED_ORIGIN);
+      await ensureReviewDraftTable();
+      const saved = await pool.query(
+        "INSERT INTO review_drafts (rating, review_text, reply_text, language) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
+        [rating, review, reply, language]
+      );
+      return send(res, 201, { ok: true, saved: saved.rows[0] }, origin || ALLOWED_ORIGIN);
+    } catch (error) {
+      console.error("Review draft save failed:", error.message);
+      return send(res, 500, { error: "Could not save the review draft." }, origin || ALLOWED_ORIGIN);
     }
   }
 
