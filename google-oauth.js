@@ -29,7 +29,7 @@ function sendGoogleJson(res, status, data) {
 }
 
 async function getDashboardSession(req) {
-  const match = String(req.headers.authorization || "").match(/^Bearer\\s+(.+)$/i);
+  const match = String(req.headers.authorization || "").match(/^Bearer\s+(.+)$/i);
   const rawToken = match?.[1]?.trim();
   if (!rawToken || rawToken.length < 32) return null;
   const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -43,7 +43,7 @@ async function getDashboardSession(req) {
 
 function automationSecretMatches(headerValue) {
   const expected = String(process.env.REVIEW_AUTOMATION_SECRET || "");
-  const supplied = String(headerValue || "").replace(/^Bearer\\s+/i, "");
+  const supplied = String(headerValue || "").replace(/^Bearer\s+/i, "");
   if (!expected || !supplied) return false;
   const a = Buffer.from(supplied);
   const b = Buffer.from(expected);
@@ -409,7 +409,7 @@ async function handleGoogleRoutes(req, res, pathname) {
 
       const targetLocations = [];
       for (const account of accounts) {
-        if (!/^accounts\\/[A-Za-z0-9_-]+$/.test(String(account.name || ""))) continue;
+        if (!/^accounts\/[A-Za-z0-9_-]+$/.test(String(account.name || ""))) continue;
         const locationsUrl = new URL(`https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations`);
         locationsUrl.searchParams.set("readMask", "name,title,storefrontAddress");
         locationsUrl.searchParams.set("pageSize", "100");
