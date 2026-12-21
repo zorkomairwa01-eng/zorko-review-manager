@@ -16,7 +16,7 @@ function html(res, status, message) {
 async function ensureDb() {
   if (!pool) throw new Error("DATABASE_URL is not configured. Add a Render PostgreSQL database first.");
   await pool.query(`CREATE TABLE IF NOT EXISTS google_oauth_tokens (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+    id UUID PRIMARY KEY,
     refresh_token TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
@@ -24,7 +24,7 @@ async function ensureDb() {
 
 async function getAccessToken() {
   await ensureDb();
-  const { rows } = await pool.query("SELECT refresh_token FROM google_oauth_tokens WHERE id = 1");
+  const { rows } = await pool.query("SELECT refresh_token FROM google_oauth_tokens WHERE id = $1::uuid", ["00000000-0000-0000-0000-000000000001"]);
   if (!rows[0]) throw new Error("Google account is not connected yet. Visit /auth/google first.");
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -98,8 +98,8 @@ async function handleGoogleRoutes(req, res, pathname) {
       if (!response.ok) throw new Error(data.error_description || data.error || "Google token exchange failed");
       if (!data.refresh_token) throw new Error("Google did not return a refresh token. Revoke the app's access in your Google Account and reconnect.");
       await pool.query(
-        "INSERT INTO google_oauth_tokens (id, refresh_token, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
-        [data.refresh_token]
+        "INSERT INTO google_oauth_tokens (id, refresh_token, updated_at) VALUES ($1::uuid, $2, NOW()) ON CONFLICT (id) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, updated_at = NOW()",
+        ["00000000-0000-0000-0000-000000000001", data.refresh_token]
       );
       html(res, 200, "Google account connected successfully. You can close this tab and return to ZORKO Review Manager.");
     } catch (error) {
@@ -112,7 +112,7 @@ async function handleGoogleRoutes(req, res, pathname) {
   if (pathname === "/api/google/status" && req.method === "GET") {
     try {
       await ensureDb();
-      const { rows } = await pool.query("SELECT updated_at FROM google_oauth_tokens WHERE id = 1");
+      const { rows } = await pool.query("SELECT updated_at FROM google_oauth_tokens WHERE id = $1::uuid", ["00000000-0000-0000-0000-000000000001"]);
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ connected: Boolean(rows[0]), connectedAt: rows[0]?.updated_at || null }));
     } catch (error) {
