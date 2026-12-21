@@ -3,7 +3,7 @@ name: ZORKO Google Review Auto Reply
 on:
   schedule:
     # Run every five minutes, offset from the top of the hour to reduce queue delays.
-    - cron: "3-58/5 * * * *"
+    - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
 
 permissions:
